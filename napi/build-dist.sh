@@ -30,9 +30,16 @@ export CARGO_PROFILE_RELEASE_STRIP=symbols
 export RUSTFLAGS="--remap-path-prefix=$root=/build --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
 
 cd "$napi"
-cargo "+$RUST_TOOLCHAIN" build --release --locked
-target_dir="$(cargo "+$RUST_TOOLCHAIN" metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
-cp "$target_dir/release/$library" npm/sasso.node
+if [ -n "${RUST_TARGET:-}" ]; then
+  cargo "+$RUST_TOOLCHAIN" build --release --locked --target "$RUST_TARGET"
+  target_dir="$(cargo "+$RUST_TOOLCHAIN" metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+  artifact="$target_dir/$RUST_TARGET/release/$library"
+else
+  cargo "+$RUST_TOOLCHAIN" build --release --locked
+  target_dir="$(cargo "+$RUST_TOOLCHAIN" metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+  artifact="$target_dir/release/$library"
+fi
+cp "$artifact" npm/sasso.node
 
 name="sasso-native-$suffix"
 stage="$(mktemp -d)"

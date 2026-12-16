@@ -28,8 +28,12 @@ jobs:
             os: ubuntu-24.04
           - platform: linux-arm64
             os: ubuntu-24.04-arm
+          # GitHub often cannot place macOS arm64 jobs ("not acquired by
+          # Runner"), so an Intel runner cross-compiles the arm64 addon.
           - platform: darwin-arm64
-            os: macos-15
+            os: macos-15-intel
+            rust_target: aarch64-apple-darwin
+            cross: true
           - platform: darwin-x64
             os: macos-15-intel
     steps:
@@ -41,25 +45,39 @@ jobs:
       # explicitly. No build cache: a release builds from the tagged source.
       - name: Install the pinned Rust toolchain
         shell: bash
+        env:
+          RUST_TARGET: ${{ matrix.rust_target }}
         run: |
           set -euo pipefail
           channel=$(sed -n 's/^RUST_TOOLCHAIN=\(.*\)$/\1/p' napi/build-dist.sh)
           test -n "$channel"
           rustup toolchain install "$channel" --profile minimal --no-self-update
+          if [ -n "$RUST_TARGET" ]; then
+            rustup target add --toolchain "$channel" "$RUST_TARGET"
+          fi
           rustc "+$channel" --version
 
       - name: Build the distribution
         shell: bash
         env:
           PLATFORM: ${{ matrix.platform }}
+          RUST_TARGET: ${{ matrix.rust_target }}
         run: |
           set -euo pipefail
           mkdir -p dist
           napi/build-dist.sh "$PLATFORM" dist | tee "dist/pin-row-$PLATFORM.json"
 
       - name: The packaged addon loads, checks its digest and compiles
+        if: ${{ !matrix.cross }}
         shell: bash
         run: node napi/test-packaged.mjs
+
+      - name: Verify cross-compiled addon architecture
+        if: ${{ matrix.cross }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          file napi/npm/sasso.node | grep -q 'arm64'
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
