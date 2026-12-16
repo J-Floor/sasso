@@ -907,6 +907,17 @@ fn line_spanning_constructs_map_every_generated_line_like_dart() {
             "/* top\n   two */\n.a {\n  color: red;\n}\n",
             "AAAA;AAAA;AAEA;EACE",
         ),
+        // A blank line inside a multi-line comment gets no mapping (dart
+        // 1.108.2 `_writeLine` drops the entry of a line that ended where it
+        // began).
+        (
+            "/* top\n\n   two */\n.a {\n  color: red;\n}\n",
+            "AAAA;;AAAA;AAGA;EACE",
+        ),
+        (
+            ".x {\n  /* one\n\n     two */\n  color: red;\n}\n",
+            "AAAA;AACE;;AAAA;EAGA",
+        ),
         // A re-indented multi-line custom property value.
         (".x {\n  --v:\n    1px\n    2px;\n}\n", "AAAA;EACE;AAAA;AAAA"),
         // A trailing comment maps after the joining space.

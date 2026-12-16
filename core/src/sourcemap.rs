@@ -270,6 +270,17 @@ impl SmCollector {
         let mut added = false;
         for (i, b) in body[from..].bytes().enumerate() {
             if b == b'\n' {
+                // dart's `_writeLine` drops the continuation entry of a line
+                // that ended where it began: an empty line inside the span
+                // (a blank line of a multi-line comment) gets no mapping.
+                if added
+                    && self
+                        .entries
+                        .last()
+                        .is_some_and(|entry| entry.byte_off as usize == from + i)
+                {
+                    self.entries.pop();
+                }
                 self.entries.push(RawEntry {
                     byte_off: (from + i + 1) as u32,
                     ..last
