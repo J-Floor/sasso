@@ -5,6 +5,9 @@
 // Rust; only user importers, custom functions, and the logger cross into JS.
 //
 // The compiled addon (`sasso.node`) resolves in order:
+//   0. a packaged native distribution (napi/package-native.mjs): `sasso.node`
+//      beside these modules with `sasso.node.sha256`; when present it is the
+//      only binding considered and it must match the digest;
 //   1. `SASSO_NATIVE_BINARY` — explicit path override (dev/tests);
 //   2. the platform package `sasso-native-<platform>-<arch>[-<libc>]`
 //      (published alongside `sasso` as an optionalDependency, so `npm install

@@ -35,10 +35,36 @@ function ownVersion() {
   }
 }
 
+// A packaged native distribution (napi/package-native.mjs) ships the addon as
+// `sasso.node` beside these modules, with its SHA-256 in `sasso.node.sha256`.
+// When that pair is present it is the only binding this module loads: no
+// environment override, no platform package, no repo build. The addon is
+// loaded only after its bytes hash to the recorded digest, so a replaced or
+// truncated file fails here instead of compiling with something else.
+function loadPackagedBinding() {
+  const binaryUrl = new URL("./sasso.node", import.meta.url);
+  const digestUrl = new URL("./sasso.node.sha256", import.meta.url);
+  let expected;
+  try {
+    expected = readFileSync(digestUrl, "utf8").trim();
+  } catch (e) {
+    if (e.code === "ENOENT") return null;
+    throw e;
+  }
+  const binaryPath = fileURLToPath(binaryUrl);
+  const actual = require_("node:crypto").createHash("sha256").update(readFileSync(binaryPath)).digest("hex");
+  if (actual !== expected) {
+    throw new Error(`sasso/native: ${binaryPath} hashes to ${actual}, but this package was built with ${expected}`);
+  }
+  return { binding: require_(binaryPath), version: null, pkg: null };
+}
+
 // Returns the binding plus where it came from: only the platform package is a
 // published pairing with a version to check. `SASSO_NATIVE_BINARY` and the
 // repo-local build are development paths and report `null`.
 function loadNativeBinding() {
+  const packaged = loadPackagedBinding();
+  if (packaged) return packaged;
   const override = process.env.SASSO_NATIVE_BINARY;
   if (override) return { binding: require_(override), version: null, pkg: null };
   const key = platformKey();

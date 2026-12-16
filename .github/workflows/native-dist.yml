@@ -1,0 +1,81 @@
+# Packaged native distributions of `sasso/native` for consumers that pin
+# release assets by digest instead of installing the npm platform packages
+# (J-OS: packages/native/pin.json). One archive per target, each holding the
+# modern-API modules, the addon as `sasso.node` and its SHA-256; the loader
+# (`wasm/npm/_nativecore.mjs`) then loads that addon and nothing else.
+#
+# A tag `jos-v<version>` publishes the archives and a SHA256SUMS file to the
+# release of that tag. Archives are built with fixed ordering, owners and
+# timestamps, so the digest names the content only.
+name: native-dist
+
+on:
+  push:
+    tags: ["jos-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target: linux-x64-gnu
+            runner: ubuntu-24.04
+            lib: libsasso_napi.so
+          - target: linux-arm64-gnu
+            runner: ubuntu-24.04-arm
+            lib: libsasso_napi.so
+          - target: darwin-arm64
+            runner: macos-15
+            lib: libsasso_napi.dylib
+          - target: darwin-x64
+            runner: macos-15-intel
+            lib: libsasso_napi.dylib
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build the addon
+        working-directory: napi
+        run: cargo build --release --locked
+      - name: Stage the distribution
+        run: |
+          mkdir -p out
+          cp "napi/target/release/${{ matrix.lib }}" napi/npm/sasso.node
+          node napi/test-packaged.mjs
+          node napi/package-native.mjs napi/npm/sasso.node "out/sasso-native-${{ matrix.target }}"
+      - name: Archive deterministically
+        working-directory: out
+        run: |
+          tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
+            -cf "sasso-native-${{ matrix.target }}.tar" "sasso-native-${{ matrix.target }}" 2>/dev/null \
+            || gtar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
+              -cf "sasso-native-${{ matrix.target }}.tar" "sasso-native-${{ matrix.target }}"
+          gzip -n -9 "sasso-native-${{ matrix.target }}.tar"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sasso-native-${{ matrix.target }}
+          path: out/sasso-native-${{ matrix.target }}.tar.gz
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/jos-v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum sasso-native-*.tar.gz | tee SHA256SUMS
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "Packaged sasso/native distributions; pin by SHA256SUMS."
