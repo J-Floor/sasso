@@ -18,7 +18,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const npm = resolve(here, "../wasm/npm");
 const root = resolve(here, "..");
 
-// `native.mjs` and every module it reaches. A test (napi/test.mjs) imports the
+// `native.mjs` and every module it reaches. A test (napi/test-packaged.mjs) imports the
 // staged copy, so a module missing from this list fails there.
 const MODULES = [
   "native.mjs",
