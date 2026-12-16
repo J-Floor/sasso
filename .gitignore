@@ -35,3 +35,4 @@ bench/grass_runner/target/
 .gemini/
 .cursor/
 .DS_Store
+/dist/

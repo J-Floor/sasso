@@ -1,81 +1,117 @@
-# Packaged native distributions of `sasso/native` for consumers that pin
-# release assets by digest instead of installing the npm platform packages
-# (J-OS: packages/native/pin.json). One archive per target, each holding the
-# modern-API modules, the addon as `sasso.node` and its SHA-256; the loader
-# (`wasm/npm/_nativecore.mjs`) then loads that addon and nothing else.
-#
-# A tag `jos-v<version>` publishes the archives and a SHA256SUMS file to the
-# release of that tag. Archives are built with fixed ordering, owners and
-# timestamps, so the digest names the content only.
+# J-Floor fork: on a jos-v* tag, builds the packaged native distribution of
+# sasso/native (its modules, the addon as `sasso.node` and its SHA-256) for
+# four platforms with napi/build-dist.sh, the script a consumer runs to
+# reproduce a build locally, and attaches the archives, SHA256SUMS, the J-OS
+# pin rows (pin-rows.json) and build provenance attestations to a GitHub
+# Release. J-OS pins each archive by digest (packages/native/pin.json) and
+# checks it before loading; `_nativecore.mjs` then loads that addon only.
 name: native-dist
+
+permissions: {}
 
 on:
   push:
     tags: ["jos-v*"]
-  workflow_dispatch:
-
-permissions:
-  contents: read
 
 jobs:
   build:
+    name: build ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
     strategy:
       fail-fast: true
       matrix:
         include:
-          - target: linux-x64-gnu
-            runner: ubuntu-24.04
-            lib: libsasso_napi.so
-          - target: linux-arm64-gnu
-            runner: ubuntu-24.04-arm
-            lib: libsasso_napi.so
-          - target: darwin-arm64
-            runner: macos-15
-            lib: libsasso_napi.dylib
-          - target: darwin-x64
-            runner: macos-15-intel
-            lib: libsasso_napi.dylib
-    runs-on: ${{ matrix.runner }}
+          - platform: linux-x64
+            os: ubuntu-24.04
+          - platform: linux-arm64
+            os: ubuntu-24.04-arm
+          - platform: darwin-arm64
+            os: macos-15
+          - platform: darwin-x64
+            os: macos-15-intel
     steps:
-      - uses: actions/checkout@v6
-      - name: Build the addon
-        working-directory: napi
-        run: cargo build --release --locked
-      - name: Stage the distribution
-        run: |
-          mkdir -p out
-          cp "napi/target/release/${{ matrix.lib }}" napi/npm/sasso.node
-          node napi/test-packaged.mjs
-          node napi/package-native.mjs napi/npm/sasso.node "out/sasso-native-${{ matrix.target }}"
-      - name: Archive deterministically
-        working-directory: out
-        run: |
-          tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
-            -cf "sasso-native-${{ matrix.target }}.tar" "sasso-native-${{ matrix.target }}" 2>/dev/null \
-            || gtar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
-              -cf "sasso-native-${{ matrix.target }}.tar" "sasso-native-${{ matrix.target }}"
-          gzip -n -9 "sasso-native-${{ matrix.target }}.tar"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: sasso-native-${{ matrix.target }}
-          path: out/sasso-native-${{ matrix.target }}.tar.gz
+          persist-credentials: false
+
+      # The release compiler pinned in napi/build-dist.sh, installed
+      # explicitly. No build cache: a release builds from the tagged source.
+      - name: Install the pinned Rust toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          channel=$(sed -n 's/^RUST_TOOLCHAIN=\(.*\)$/\1/p' napi/build-dist.sh)
+          test -n "$channel"
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          rustc "+$channel" --version
+
+      - name: Build the distribution
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          napi/build-dist.sh "$PLATFORM" dist | tee "dist/pin-row-$PLATFORM.json"
+
+      - name: The packaged addon loads, checks its digest and compiles
+        shell: bash
+        run: node napi/test-packaged.mjs
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-${{ matrix.platform }}
+          path: dist/
           if-no-files-found: error
 
   release:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/jos-v')
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: dist
+          pattern: dist-*
           merge-multiple: true
-      - name: Checksums
+          path: dist
+
+      - name: Checksums and pin rows
+        shell: bash
         working-directory: dist
-        run: sha256sum sasso-native-*.tar.gz | tee SHA256SUMS
-      - name: Publish
+        run: |
+          set -euo pipefail
+          sha256sum sasso-native-*.tar.gz | tee SHA256SUMS
+          python3 - <<'PY'
+          import glob, json
+          rows = {}
+          for path in sorted(glob.glob("pin-row-*.json")):
+              rows[path[len("pin-row-"):-len(".json")]] = json.load(open(path))
+          json.dump(rows, open("pin-rows.json", "w"), indent="\t")
+          PY
+          rm pin-row-*.json
+          cat pin-rows.json
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/sasso-native-*.tar.gz
+            dist/SHA256SUMS
+            dist/pin-rows.json
+
+      - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "Packaged sasso/native distributions; pin by SHA256SUMS."
+          TAG: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          gh release create "$TAG" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$TAG" \
+            --notes "Packaged sasso/native built from \`$SHA\` by napi/build-dist.sh. Pin each platform's row from pin-rows.json."
