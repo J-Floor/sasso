@@ -29,6 +29,7 @@ const MODULES = [
   "_immutable.mjs",
   "_importer.mjs",
   "_nativecore.mjs",
+  "_realpath.mjs",
   "_syntax.mjs",
   "_utf8.mjs",
   "_value.mjs",
